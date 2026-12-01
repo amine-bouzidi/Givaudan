@@ -56,6 +56,7 @@ archivées dans `resultats_sans_rag.json` et `resultats_api_ask.json`.
 - [Procédure de reproduction](./procedure_reproduction.md)
 - [Comparaison V1/V2 fondée sur l'API](./comparaison_v1_v2.md)
 - [Limites et biais de l'évaluation API](./limites_biais.md)
+- [Traces des tests d'hallucination et d'incertitude](./traces_3_tests_hallucinations.md)
 - [Trame de démonstration](./trame_demo.md)
 - `evaluer_api_ask.py` — appelle `/aromes`, `/openapi.json` et `/ask`, puis
   produit les artefacts API listés ci-dessus.
