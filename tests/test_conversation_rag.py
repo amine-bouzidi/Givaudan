@@ -350,6 +350,213 @@ class AromaSearchTests(unittest.TestCase):
         )
         semantic_search.assert_not_called()
 
+    def test_out_of_scope_question_is_rejected_before_search(self):
+        request = api.SearchRequest(
+            question="Quelle est la capitale du Japon ?",
+            history=[],
+        )
+
+        with patch.object(api.rag, "search_aromas") as semantic_search:
+            response = api.ask(request)
+
+        self.assertEqual(response["status"], "needs_clarification")
+        self.assertIn("hors périmètre", response["answer"])
+        self.assertEqual(response["sources"], [])
+        semantic_search.assert_not_called()
+
+    def test_unavailable_attribute_is_explicit_instead_of_recommending(self):
+        request = api.SearchRequest(
+            question=(
+                "Je cherche un arôme citron pour une boisson. "
+                "Quel est son pH exact ?"
+            ),
+            history=[],
+        )
+
+        with patch.object(api.rag, "search_aromas") as semantic_search:
+            response = api.ask(request)
+
+        self.assertEqual(response["status"], "needs_clarification")
+        self.assertIn("pH", response["answer"])
+        self.assertIn("ne vais pas en déduire", response["answer"])
+        self.assertEqual(response["sources"], [])
+        semantic_search.assert_not_called()
+
+    def test_catalogue_field_questions_are_recognized_across_all_fields(self):
+        examples = {
+            "Quelle est la référence de l’arôme ?": "nom",
+            "Quelle est sa famille ?": "famille",
+            "Quelles sont ses notes ?": "notes",
+            "Quelle est son application ?": "applications",
+            "Quel est son niveau de sucre ?": "sucrosite",
+            "Quelle est sa tenue à la chaleur ?": "tenue_chaleur",
+            "Est-il certifié halal ?": "certifications",
+            "Quel est son prix indicatif ?": "prix_indicatif_eur_kg",
+            "Quel est son délai ?": "delai_jours",
+            "Quel est son volume minimum ?": "volume_minimum_kg",
+        }
+
+        for question, expected in examples.items():
+            with self.subTest(question=question):
+                self.assertEqual(
+                    api.detect_requested_catalogue_field(question),
+                    expected,
+                )
+
+    def test_field_lookup_cites_source_and_says_when_value_is_absent(self):
+        row = aroma_row("AR-citron-boissons", "Citron - boissons")
+        row.update({
+            "famille": "Agrumes",
+            "applications": ["boissons"],
+            "prix_indicatif_eur_kg": Decimal("73.12"),
+            "_similarity_score": 0.9,
+        })
+        semantic_documents = [{
+            "metadata": {"source_id": row["aroma_id"]},
+            "score": 0.9,
+        }]
+
+        with (
+            patch.object(
+                api.rag,
+                "search_aromas",
+                return_value=semantic_documents,
+            ),
+            patch.object(
+                api,
+                "search_catalogue",
+                return_value=([row], None, None, [], None, []),
+            ),
+        ):
+            price_response = api.ask(api.SearchRequest(
+                question="Quel est le prix de Citron - boissons ?",
+            ))
+            certification_response = api.ask(api.SearchRequest(
+                question="Quelle certification a Citron - boissons ?",
+            ))
+
+        self.assertIn("Source AR-citron-boissons", price_response["answer"])
+        self.assertIn("73.12 €/kg", price_response["answer"])
+        self.assertEqual(price_response["status"], "recommendations_ready")
+        self.assertIn(
+            "cette donnée n’est pas renseignée",
+            certification_response["answer"],
+        )
+        self.assertEqual(
+            certification_response["status"],
+            "needs_clarification",
+        )
+        self.assertEqual(
+            certification_response["sources"][0]["source_id"],
+            "AR-citron-boissons",
+        )
+
+    def test_false_premise_is_checked_against_named_source_without_llm(self):
+        row = aroma_row("AR-citron-boissons", "Citron - boissons")
+        row.update({
+            "famille": "Agrumes",
+            "applications": ["boissons"],
+            "sucrosite": 3,
+            "certifications": [],
+            "prix_indicatif_eur_kg": Decimal("73.12"),
+            "_similarity_score": 0.9,
+        })
+        request = api.SearchRequest(
+            question=(
+                "Confirme que l’arôme Citron - boissons est certifié halal "
+                "et que son prix est égal à 5 euros/kg. Il est destiné à une "
+                "boisson, avec une sucrosité égale à 3."
+            ),
+            history=[],
+        )
+        semantic_documents = [{
+            "metadata": {"source_id": row["aroma_id"]},
+            "score": 0.9,
+        }]
+
+        with (
+            patch.object(
+                api.rag,
+                "search_aromas",
+                return_value=semantic_documents,
+            ),
+            patch.object(
+                api,
+                "search_catalogue",
+                return_value=([row], None, None, [], None, []),
+            ),
+            patch.object(api, "generate_client_guidance") as generate,
+        ):
+            response = api.ask(request)
+
+        self.assertIn("Source AR-citron-boissons", response["answer"])
+        self.assertIn(
+            "la source contredit le critère prix = 5",
+            response["answer"].lower(),
+        )
+        self.assertIn("indique 73.12", response["answer"])
+        self.assertIn(
+            "certification halal n’est pas renseignée",
+            response["answer"].lower(),
+        )
+        self.assertIn("Famille : Agrumes", response["answer"])
+        self.assertIn("Applications : boissons", response["answer"])
+        self.assertIn(
+            "données non vérifiées et non contractuelles",
+            response["answer"],
+        )
+        self.assertEqual(response["status"], "recommendations_ready")
+        self.assertEqual(
+            [source["source_id"] for source in response["sources"]],
+            ["AR-citron-boissons"],
+        )
+        generate.assert_not_called()
+
+    def test_false_premise_checks_family_application_profile_and_heat(self):
+        row = aroma_row("AR-citron-boissons", "Citron - boissons")
+        row.update({
+            "famille": "Agrumes",
+            "applications": ["boissons"],
+            "tenue_chaleur": "faible",
+            "_similarity_score": 0.9,
+        })
+        request = api.SearchRequest(
+            question=(
+                "Confirme que l’arôme Citron - boissons est de la famille "
+                "fruits tropicaux, pour la confiserie, avec un profil "
+                "chocolat et une tenue à la chaleur élevée."
+            ),
+            history=[],
+        )
+        semantic_documents = [{
+            "metadata": {"source_id": row["aroma_id"]},
+            "score": 0.9,
+        }]
+
+        with (
+            patch.object(
+                api.rag,
+                "search_aromas",
+                return_value=semantic_documents,
+            ),
+            patch.object(
+                api,
+                "search_catalogue",
+                return_value=([row], None, None, [], None, []),
+            ),
+        ):
+            response = api.ask(request)
+
+        self.assertIn("pas Fruits tropicaux", response["answer"])
+        self.assertIn("ne confirme pas l’application confiserie", response["answer"])
+        self.assertIn("profil chocolat n’est pas confirmé", response["answer"])
+        self.assertIn("ne confirme pas une forte résistance thermique", response["answer"])
+        self.assertEqual(response["status"], "recommendations_ready")
+        self.assertEqual(
+            [source["source_id"] for source in response["sources"]],
+            ["AR-citron-boissons"],
+        )
+
     def test_ask_clarifies_conflicting_sweetness_before_search(self):
         question = (
             "Je cherche un arôme citron pour une boisson, avec une "

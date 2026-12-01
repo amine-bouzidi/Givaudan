@@ -2297,6 +2297,472 @@ def build_source(row: dict) -> AromaSource:
     )
 
 
+CATALOGUE_FIELD_ALIASES = {
+    "nom": ("nom", "reference", "identifiant", "aroma_id"),
+    "famille": ("famille", "univers aromatique"),
+    "notes": ("notes", "note", "gout", "saveur", "profil aromatique"),
+    "applications": ("application", "applications", "utilisation"),
+    "sucrosite": ("sucrosite", "niveau de sucre"),
+    "tenue_chaleur": (
+        "tenue a la chaleur",
+        "resistance a la chaleur",
+        "traitement thermique",
+        "cuisson",
+        "pasteurisation",
+    ),
+    "certifications": ("certification", "certifie", "certifiee", "label"),
+    "prix_indicatif_eur_kg": (
+        "prix au kilo",
+        "prix par kilo",
+        "prix",
+        "cout",
+        "coute",
+        "tarif",
+    ),
+    "delai_jours": ("delai", "temps de livraison"),
+    "volume_minimum_kg": (
+        "volume minimum",
+        "quantite minimale",
+        "minimum de commande",
+    ),
+}
+
+CATALOGUE_FIELD_LABELS = {
+    "nom": "référence",
+    "famille": "famille",
+    "notes": "notes",
+    "applications": "applications",
+    "sucrosite": "sucrosité",
+    "tenue_chaleur": "tenue à la chaleur",
+    "certifications": "certifications",
+    "prix_indicatif_eur_kg": "prix indicatif",
+    "delai_jours": "délai",
+    "volume_minimum_kg": "volume minimum",
+}
+
+CATALOGUE_FIELD_UNITS = {
+    "prix_indicatif_eur_kg": " €/kg",
+    "delai_jours": " jours",
+    "volume_minimum_kg": " kg",
+}
+
+UNAVAILABLE_CATALOGUE_ATTRIBUTES = (
+    "ph",
+    "acidite",
+    "allergene",
+    "allergenes",
+    "composition",
+    "ingredient",
+    "ingredients",
+    "valeur nutritionnelle",
+    "calorie",
+    "calories",
+    "dosage",
+    "conservation",
+    "duree de conservation",
+    "date de peremption",
+    "densite",
+    "toxicite",
+)
+
+UNAVAILABLE_ATTRIBUTE_LABELS = {
+    "ph": "pH",
+}
+
+OUT_OF_SCOPE_MARKERS = (
+    "capitale",
+    "japon",
+    "meteo",
+    "football",
+    "match de",
+    "blague",
+    "traduction",
+    "traduis",
+    "diagnostic medical",
+    "cours de bourse",
+)
+
+
+def has_catalogue_scope_marker(text: str) -> bool:
+    normalized = normalize(text)
+    if re.search(r"\barom(?:e|es|atique|atiques)\b", normalized):
+        return True
+    if re.search(r"\bar-[a-z0-9][a-z0-9-]*\b", normalized):
+        return True
+    if (
+        detect_family(text)
+        or detect_application(text)
+        or detect_aroma_profile(text)
+        or detect_numeric_filters(text)
+        or detect_heat_mentions(text)[0]
+        or detect_certifications(text)
+    ):
+        return True
+    return any(
+        re.search(r"\b" + re.escape(alias) + r"\b", normalized)
+        for aliases in CATALOGUE_FIELD_ALIASES.values()
+        for alias in aliases
+    )
+
+
+def is_short_contextual_followup(
+    question: str,
+    history: list[dict],
+) -> bool:
+    if not history or len(normalize(question).split()) > 14:
+        return False
+
+    last_assistant = next(
+        (
+            item
+            for item in reversed(history)
+            if item.get("role") == "assistant"
+        ),
+        None,
+    )
+    if not last_assistant:
+        return False
+
+    assistant_text = str(last_assistant.get("content", ""))
+    if (
+        get_question_slot(assistant_text)
+        or is_sweetness_conflict_question(assistant_text)
+        or is_criteria_conflict_question(assistant_text)
+        or parse_aroma_options(assistant_text)
+    ):
+        return True
+
+    normalized_question = normalize(question)
+    history_text = " ".join(
+        str(item.get("content", ""))
+        for item in history
+        if item.get("role") in {"user", "assistant"}
+    )
+    return (
+        has_catalogue_scope_marker(history_text)
+        and bool(
+            re.search(
+                r"\b(?:et|son|sa|ses|ce|cette|celui|celle|ceux|celles)\b",
+                normalized_question,
+            )
+        )
+    )
+
+
+def is_in_catalogue_scope(
+    question: str,
+    history: list[dict],
+) -> bool:
+    normalized_question = normalize(question)
+    if any(marker in normalized_question for marker in OUT_OF_SCOPE_MARKERS):
+        return False
+    return (
+        has_catalogue_scope_marker(question)
+        or is_short_contextual_followup(question, history)
+    )
+
+
+def detect_requested_catalogue_field(question: str) -> str | None:
+    normalized = normalize(question)
+    if not re.search(
+        r"\b(?:quel|quelle|quels|quelles|combien|est-il|est-elle|"
+        r"sont-ils|sont-elles|donne|indique|precise|fournis|"
+        r"verifie|confirme)\b",
+        normalized,
+    ):
+        return None
+
+    for field, aliases in CATALOGUE_FIELD_ALIASES.items():
+        if any(
+            re.search(r"\b" + re.escape(alias) + r"\b", normalized)
+            for alias in aliases
+        ):
+            return field
+    return None
+
+
+def detect_unavailable_catalogue_attribute(question: str) -> str | None:
+    normalized = normalize(question)
+    for attribute in UNAVAILABLE_CATALOGUE_ATTRIBUTES:
+        if re.search(r"\b" + re.escape(attribute) + r"\b", normalized):
+            return attribute
+
+    attribute_question = re.search(
+        r"\b(?:quel|quelle|quels|quelles)\s+(?:est|sont)\s+"
+        r"(?:(?:le|la|les|l|son|sa|ses)\s+)?"
+        r"(?P<attribute>[a-z][a-z -]{1,35}?)"
+        r"(?=\s+(?:de|du|des|pour|sur|dans)\b|[?.!,;:]|$)",
+        normalized,
+    )
+    if not attribute_question:
+        return None
+
+    attribute = " ".join(attribute_question.group("attribute").split())
+    if any(
+        re.search(r"\b" + re.escape(alias) + r"\b", attribute)
+        for aliases in CATALOGUE_FIELD_ALIASES.values()
+        for alias in aliases
+    ):
+        return None
+    if re.search(
+        r"\b(?:meilleur|meilleure|meilleurs|meilleures|option|"
+        r"arome|produit|source|recommandation)\b",
+        attribute,
+    ):
+        return None
+    return attribute
+
+
+def is_claim_verification_request(question: str) -> bool:
+    return bool(re.search(
+        r"\b(?:confirme|confirmer|verifie|verifier|prouve|prouver|"
+        r"est-ce vrai|est-il vrai|est-elle vraie|est bien|"
+        r"sont bien|est certifie|est certifiee|contient bien)\b",
+        normalize(question),
+    ))
+
+
+def select_explicit_source_rows(
+    question: str,
+    rows: list[dict],
+) -> list[dict]:
+    normalized_question = re.sub(
+        r"[^\w]+",
+        " ",
+        normalize(question),
+    ).strip()
+    matching_rows = []
+    for row in rows:
+        identifiers = (row.get("aroma_id"), row.get("nom"))
+        if any(
+            identifier
+            and re.sub(r"[^\w]+", " ", normalize(str(identifier))).strip()
+            in normalized_question
+            for identifier in identifiers
+        ):
+            matching_rows.append(row)
+    return matching_rows
+
+
+def format_catalogue_evidence(
+    rows: list[dict],
+    field: str | None = None,
+) -> str:
+    lines = []
+    for row in rows:
+        source_id = str(row["aroma_id"])
+        lines.extend(["", f"Source {source_id} — {row['nom']}"])
+        if field:
+            label = CATALOGUE_FIELD_LABELS[field]
+            value = row.get(field)
+            if value is None or value == []:
+                lines.append(
+                    f"- {label.capitalize()} : cette donnée n’est pas "
+                    "renseignée dans la source."
+                )
+            else:
+                display_value = display_catalogue_value(value)
+                unit = CATALOGUE_FIELD_UNITS.get(field, "")
+                lines.append(f"- {label.capitalize()} : {display_value}{unit}.")
+        else:
+            lines.extend([
+                f"- Famille : {display_catalogue_value(row.get('famille'))}",
+                f"- Notes : {display_catalogue_value(row.get('notes'))}",
+                "- Applications : "
+                f"{display_catalogue_value(row.get('applications'))}",
+                "- Sucrosité : "
+                f"{display_catalogue_value(row.get('sucrosite'))}",
+                "- Tenue à la chaleur : "
+                f"{display_catalogue_value(row.get('tenue_chaleur'))}",
+                "- Certifications : "
+                f"{display_catalogue_value(row.get('certifications'))}",
+                "- Prix indicatif : "
+                f"{display_catalogue_value(row.get('prix_indicatif_eur_kg'))}"
+                f"{' €/kg' if row.get('prix_indicatif_eur_kg') is not None else ''}",
+                f"- Délai : {display_catalogue_value(row.get('delai_jours'))}"
+                f"{' jours' if row.get('delai_jours') is not None else ''}",
+                "- Volume minimum : "
+                f"{display_catalogue_value(row.get('volume_minimum_kg'))}"
+                f"{' kg' if row.get('volume_minimum_kg') is not None else ''}",
+            ])
+        if row.get("is_synthetic"):
+            lines.append(
+                "- Source de démonstration synthétique : données non "
+                "vérifiées et non contractuelles."
+            )
+    return "\n".join(lines)
+
+
+def format_claim_verification_answer(
+    question: str,
+    rows: list[dict],
+) -> tuple[str, list[dict]]:
+    exact_rows = select_explicit_source_rows(question, rows)
+    if not exact_rows:
+        candidates = rows[:3]
+        if not candidates:
+            return (
+                "Je ne peux pas vérifier cette affirmation : aucune source "
+                "du catalogue n’a été retrouvée.",
+                [],
+            )
+        source_names = ", ".join(
+            f"{row['aroma_id']} ({row['nom']})"
+            for row in candidates
+        )
+        return (
+            "Je ne peux pas confirmer cette prémisse sans identifier une "
+            f"référence précise. Sources candidates, non probantes à elles "
+            f"seules : {source_names}.",
+            candidates,
+        )
+
+    lines = [
+        "Je ne peux pas confirmer la prémisse sans la comparer aux données "
+        "de la source. Voici les faits disponibles :"
+    ]
+    for row in exact_rows:
+        lines.append(format_catalogue_evidence([row]).strip())
+        for criterion in parse_numeric_constraints(question):
+            actual_value = row.get(criterion["column"])
+            if actual_value is None:
+                lines.append(
+                    f"- {criterion['label'].capitalize()} : non renseigné ; "
+                    "la valeur avancée n’est donc pas vérifiable."
+                )
+                continue
+            actual = Decimal(str(actual_value))
+            expected = criterion["value"]
+            operator = criterion["operator"]
+            matches = {
+                "=": actual == expected,
+                ">": actual > expected,
+                "<": actual < expected,
+                ">=": actual >= expected,
+                "<=": actual <= expected,
+            }[operator]
+            if not matches:
+                lines.append(
+                    f"- La source contredit le critère "
+                    f"{criterion['label']} {operator} {expected} : "
+                    f"elle indique {actual}."
+                )
+
+        source_family = normalize(str(row.get("famille") or ""))
+        for _, _, requested_family in find_single_value_mentions(
+            question,
+            FAMILY_KEYWORDS,
+        ):
+            if normalize(requested_family) != source_family:
+                lines.append(
+                    f"- La source indique la famille "
+                    f"{row.get('famille')}, pas {requested_family}."
+                )
+
+        source_applications = {
+            normalize(str(value))
+            for value in (row.get("applications") or [])
+        }
+        for _, _, requested_application in find_single_value_mentions(
+            question,
+            APPLICATION_KEYWORDS,
+        ):
+            if normalize(requested_application) not in source_applications:
+                lines.append(
+                    f"- La source ne confirme pas l’application "
+                    f"{requested_application} ; elle indique "
+                    f"{display_catalogue_value(row.get('applications'))}."
+                )
+
+        requested_profile = detect_aroma_profile(question)
+        if requested_profile and not row_matches_aroma_profile(
+            row,
+            requested_profile,
+        ):
+            lines.append(
+                f"- Le profil {requested_profile} n’est pas confirmé par "
+                f"la référence {row['nom']}."
+            )
+
+        if detect_heat_filter(question) and normalize(
+            str(row.get("tenue_chaleur") or "")
+        ) not in {"elevee", "haute", "resistante"}:
+            lines.append(
+                "- La tenue à la chaleur indiquée par la source "
+                f"({display_catalogue_value(row.get('tenue_chaleur'))}) "
+                "ne confirme pas une forte résistance thermique."
+            )
+
+        certifications = detect_certifications(question)
+        source_certifications = [
+            normalize(str(value))
+            for value in (row.get("certifications") or [])
+        ]
+        for certification in certifications:
+            if certification not in source_certifications:
+                if not source_certifications:
+                    lines.append(
+                        f"- La certification {certification} n’est pas "
+                        "renseignée ; cela ne prouve ni sa présence ni son "
+                        "absence."
+                    )
+                else:
+                    lines.append(
+                        f"- La source ne liste pas la certification "
+                        f"{certification} ; son statut n’est pas confirmé."
+                    )
+    return "\n".join(lines), exact_rows
+
+
+def retrieve_catalogue_evidence(
+    question: str,
+    top_k: int,
+) -> list[dict]:
+    try:
+        semantic_documents = rag.search_aromas(question)
+    except Exception as exc:
+        logger.exception("Erreur pendant la recherche vectorielle des arômes")
+        raise HTTPException(
+            status_code=503,
+            detail="Erreur pendant la recherche sémantique.",
+        ) from exc
+
+    if not semantic_documents:
+        return []
+
+    rows, _, _, _, _, _ = search_catalogue(
+        question,
+        semantic_documents,
+        top_k,
+        ignored_criteria={"all"},
+        preserve_profile=True,
+    )
+    return rows
+
+
+def build_evidence_response(
+    req: SearchRequest,
+    answer: str,
+    rows: list[dict],
+    needs_clarification: bool = False,
+) -> dict:
+    return {
+        "question": req.question,
+        "status": (
+            "needs_clarification"
+            if needs_clarification
+            else "recommendations_ready"
+        ),
+        "answer": answer,
+        "model": config.LLM_MODEL,
+        "sources": [
+            build_source(row).model_dump()
+            for row in rows
+        ],
+        "suggestions": [],
+    }
+
+
 # --------------------------------------------------
 # ROUTES
 # --------------------------------------------------
@@ -2434,6 +2900,59 @@ def ask(req: SearchRequest):
                 criteria_conflict_followup = True
                 break
 
+    conversation = get_conversation_text(
+        req.question,
+        history,
+    )
+    if not is_in_catalogue_scope(req.question, history):
+        return {
+            "question": req.question,
+            "status": "needs_clarification",
+            "answer": (
+                "Je traite uniquement les demandes liées aux arômes "
+                "alimentaires et aux informations présentes dans leur "
+                "catalogue. Je ne peux pas répondre à cette demande hors "
+                "périmètre."
+            ),
+            "model": config.LLM_MODEL,
+            "sources": [],
+            "suggestions": [],
+        }
+
+    unavailable_attribute = detect_unavailable_catalogue_attribute(
+        conversation
+    )
+    if unavailable_attribute:
+        return {
+            "question": req.question,
+            "status": "needs_clarification",
+            "answer": (
+                "Je ne peux pas fournir "
+                f"« {UNAVAILABLE_ATTRIBUTE_LABELS.get(unavailable_attribute, unavailable_attribute)} » : "
+                "cette donnée ne fait pas partie des informations "
+                "disponibles dans le catalogue. Je ne vais pas en déduire "
+                "une valeur."
+            ),
+            "model": config.LLM_MODEL,
+            "sources": [],
+            "suggestions": [],
+        }
+
+    if is_claim_verification_request(conversation):
+        rows = retrieve_catalogue_evidence(conversation, req.top_k)
+        answer, evidence_rows = format_claim_verification_answer(
+            conversation,
+            rows,
+        )
+        return build_evidence_response(
+            req,
+            answer,
+            evidence_rows,
+            needs_clarification=not bool(
+                select_explicit_source_rows(conversation, rows)
+            ),
+        )
+
     selection_response = (
             None
             if criteria_conflict_followup
@@ -2468,11 +2987,6 @@ def ask(req: SearchRequest):
             "suggestions": [],
         }
 
-    conversation = get_conversation_text(
-        req.question,
-        history,
-    )
-
     sweetness_conflicts = detect_conflicting_sweetness_values(req.question)
     if sweetness_conflicts:
         return {
@@ -2498,6 +3012,53 @@ def ask(req: SearchRequest):
             "sources": [],
             "suggestions": [],
         }
+
+    requested_field = detect_requested_catalogue_field(conversation)
+    if requested_field:
+        rows = retrieve_catalogue_evidence(conversation, req.top_k)
+        exact_rows = select_explicit_source_rows(conversation, rows)
+        if exact_rows:
+            answer = format_catalogue_evidence(
+                exact_rows,
+                requested_field,
+            ).strip()
+            value_available = any(
+                row.get(requested_field) is not None
+                and row.get(requested_field) != []
+                for row in exact_rows
+            )
+            return build_evidence_response(
+                req,
+                answer,
+                exact_rows,
+                needs_clarification=not value_available,
+            )
+
+        if rows:
+            candidates = rows[:3]
+            candidate_names = ", ".join(
+                f"{row['aroma_id']} ({row['nom']})"
+                for row in candidates
+            )
+            answer = (
+                "Pour éviter de deviner, précisez la référence de l’arôme. "
+                f"Le catalogue a trouvé ces sources candidates : "
+                f"{candidate_names}."
+            )
+            return build_evidence_response(
+                req,
+                answer,
+                candidates,
+                needs_clarification=True,
+            )
+
+        return build_evidence_response(
+            req,
+            "Aucune source du catalogue ne permet de répondre à cette "
+            "question. Je ne vais pas inventer cette information.",
+            [],
+            needs_clarification=True,
+        )
 
     missing_qualifications = get_missing_qualifications(
         req.question,

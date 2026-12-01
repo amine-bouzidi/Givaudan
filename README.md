@@ -80,6 +80,17 @@ aider à préciser la demande. Écrire `quit` pour fermer la conversation.
 
 `POST /ask` :
 
+Avant le parcours de recommandation, l'API applique des garde-fous
+indépendamment du critère concerné : une demande hors périmètre est refusée,
+une information absente du catalogue (par exemple le pH) est déclarée
+indisponible, et une demande de confirmation est comparée aux faits d'une
+référence identifiée. La vérification cite l'identifiant de la source, expose
+les champs disponibles et distingue une valeur contredite d'une valeur non
+renseignée ; elle ne transforme pas une donnée absente en preuve d'absence.
+Sans référence précise, l'API demande de préciser le produit au lieu de
+confirmer une source candidate. Ces réponses sont produites sans demander au
+LLM de valider la prémisse.
+
 1. Identifie les critères déjà exprimés, quel que soit l'ordre dans lequel le
    client les donne : application, famille aromatique, sucrosité, tenue à la
    chaleur et certifications.
