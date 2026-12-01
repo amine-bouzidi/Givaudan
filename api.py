@@ -324,6 +324,7 @@ AROMA_PROFILES = {
 
 def detect_aroma_profile(question: str) -> str | None:
     q = normalize(question)
+    q = re.sub(r"\bproduit chocolat\b", " ", q)
     matches = [
         profile
         for profile, aliases in AROMA_PROFILES.items()

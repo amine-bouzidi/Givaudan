@@ -33,6 +33,12 @@ class AromaSearchTests(unittest.TestCase):
         self.assertEqual(api.detect_family(question), "Notes gourmandes")
         self.assertEqual(api.detect_application(question), "chocolat")
 
+    def test_product_chocolate_application_does_not_override_vanilla_profile(self):
+        question = "Je cherche un arôme vanille pour un produit chocolat."
+
+        self.assertEqual(api.detect_aroma_profile(question), "vanille")
+        self.assertEqual(api.detect_application(question), "chocolat")
+
     def test_vanilla_is_not_used_for_a_chocolate_profile(self):
         chocolate = aroma_row("AR-chocolat-chocolat", "Chocolat - chocolat")
         vanilla = aroma_row("AR-vanille-chocolat", "Vanille - chocolat")
