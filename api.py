@@ -149,8 +149,15 @@ def get_conversation_text(
     if last_assistant:
         slot = get_question_slot(str(last_assistant.get("content", "")))
         normalized_question = normalize(question).strip()
-        if slot == "sweetness" and re.fullmatch(r"[1-5]", normalized_question):
-            messages.append(f"sucrosite = {normalized_question}")
+        if slot == "sweetness":
+            if is_sweetness_conflict_question(
+                str(last_assistant.get("content", ""))
+            ):
+                selected_value = extract_sweetness_conflict_choice(question)
+                if selected_value is not None:
+                    messages.insert(0, f"sucrosite = {selected_value}")
+            elif re.fullmatch(r"[1-5]", normalized_question):
+                messages.append(f"sucrosite = {normalized_question}")
         elif slot == "heat" and not is_no_requirement(question):
             if normalized_question in {"oui", "oui cuisson", "oui pasteurisation"}:
                 messages.append("pasteurisation")
@@ -448,6 +455,62 @@ def detect_sweetness_filter(question: str) -> list[dict]:
         return make_filter(">=", 4)
 
     return []
+
+
+def detect_conflicting_sweetness_values(question: str) -> list[int]:
+    q = normalize(question)
+    constraint_pattern = (
+        r"(?<!\w)sucrosite(?!\w)\s*(?:est\s*)?"
+        r"(?:=|egal(?:e)?\s+a|exactement)\s*([1-5])\b"
+    )
+    constraints = list(re.finditer(constraint_pattern, q))
+    if not constraints:
+        return []
+
+    values = [int(match.group(1)) for match in constraints]
+    if len(constraints) == 1:
+        continuation = re.split(
+            r"[.!?]",
+            q[constraints[0].end():],
+            maxsplit=1,
+        )[0]
+        anaphoric_constraint = re.search(
+            r"\b(?:mais|et|pourtant|cependant)\b[^.!?]{0,40}?"
+            r"\b(?:elle|il)\b[^.!?]{0,40}?\b(?:doit|devrait)\b"
+            r"[^.!?]{0,30}?\begal(?:e)?\s+a\s*([1-5])\b",
+            continuation,
+        )
+        if anaphoric_constraint:
+            values.append(int(anaphoric_constraint.group(1)))
+
+    values = list(dict.fromkeys(values))
+    return values if len(values) > 1 else []
+
+
+def format_sweetness_conflict_question(values: list[int]) -> str:
+    values_text = " et ".join(str(value) for value in values)
+    return (
+        "Vous indiquez des niveaux de sucrosité incompatibles "
+        f"({values_text}). Quel niveau souhaitez-vous retenir, de 1 à 5 ? "
+        "Répondez par un seul nombre."
+    )
+
+
+def extract_sweetness_conflict_choice(question: str) -> int | None:
+    values = list(dict.fromkeys(
+        int(value)
+        for value in re.findall(
+            r"(?<!\d)([1-5])(?!\d)",
+            normalize(question),
+        )
+    ))
+    return values[0] if len(values) == 1 else None
+
+
+def is_sweetness_conflict_question(question: str) -> bool:
+    return normalize(question).startswith(
+        "vous indiquez des niveaux de sucrosite incompatibles"
+    )
 
 
 # --------------------------------------------------
@@ -1948,10 +2011,49 @@ def ask(req: SearchRequest):
     if selection_response is not None:
         return selection_response
 
+    last_assistant = next(
+        (
+            item
+            for item in reversed(history)
+            if item.get("role") == "assistant"
+        ),
+        None,
+    )
+    if (
+        last_assistant
+        and is_sweetness_conflict_question(
+            str(last_assistant.get("content", ""))
+        )
+        and extract_sweetness_conflict_choice(req.question) is None
+    ):
+        return {
+            "question": req.question,
+            "status": "needs_clarification",
+            "answer": (
+                "Veuillez choisir un seul niveau de sucrosité, de 1 à 5."
+            ),
+            "model": config.LLM_MODEL,
+            "sources": [],
+            "suggestions": [],
+        }
+
     conversation = get_conversation_text(
         req.question,
         history,
     )
+
+    sweetness_conflicts = detect_conflicting_sweetness_values(req.question)
+    if sweetness_conflicts:
+        return {
+            "question": req.question,
+            "status": "needs_clarification",
+            "answer": format_sweetness_conflict_question(
+                sweetness_conflicts
+            ),
+            "model": config.LLM_MODEL,
+            "sources": [],
+            "suggestions": [],
+        }
 
     missing_qualifications = get_missing_qualifications(
         req.question,

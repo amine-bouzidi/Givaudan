@@ -89,6 +89,9 @@ aider à préciser la demande. Écrire `quit` pour fermer la conversation.
 3. La famille aromatique et l'application sont obligatoires avant toute
    recommandation. Les autres critères sont également clarifiés avant la
    recherche de produits.
+   Si plusieurs niveaux explicites de sucrosité sont incompatibles (par
+   exemple 1 et 5), l'API demande lequel retenir avant la recherche ; le choix
+   du client est appliqué au tour suivant.
 4. Une fois la demande qualifiée, calcule l'embedding et classe les candidats
    par similarité cosinus dans ChromaDB.
 5. Applique les contraintes prises en charge dans PostgreSQL et demande à

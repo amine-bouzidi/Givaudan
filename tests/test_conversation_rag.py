@@ -25,6 +25,21 @@ def aroma_row(aroma_id: str, name: str) -> dict:
     }
 
 
+def no_requirement_history() -> list[dict[str, str]]:
+    return [
+        {
+            "role": "assistant",
+            "content": api.CLARIFICATION_QUESTIONS["heat"],
+        },
+        {"role": "user", "content": "Je ne sais pas"},
+        {
+            "role": "assistant",
+            "content": api.CLARIFICATION_QUESTIONS["certifications"],
+        },
+        {"role": "user", "content": "Aucune exigence de certification"},
+    ]
+
+
 class AromaSearchTests(unittest.TestCase):
     def test_exact_aroma_profile_is_detected_separately_from_family(self):
         question = "Je cherche un arôme chocolat pour un produit chocolat."
@@ -334,6 +349,148 @@ class AromaSearchTests(unittest.TestCase):
             ["family", "application"],
         )
         semantic_search.assert_not_called()
+
+    def test_ask_clarifies_conflicting_sweetness_before_search(self):
+        question = (
+            "Je cherche un arôme citron pour une boisson, avec une "
+            "sucrosité égale à 1, mais elle doit aussi être égale à 5."
+        )
+
+        with (
+            patch.object(api.rag, "search_aromas") as semantic_search,
+            patch.object(api, "choose_next_qualification") as choose_next,
+        ):
+            response = api.ask(api.SearchRequest(
+                question=question,
+                history=no_requirement_history(),
+            ))
+
+        self.assertEqual(response["status"], "needs_clarification")
+        self.assertIn("1 et 5", response["answer"])
+        self.assertIn("quel niveau souhaitez-vous retenir", response["answer"].lower())
+        self.assertEqual(response["sources"], [])
+        self.assertEqual(response["suggestions"], [])
+        semantic_search.assert_not_called()
+        choose_next.assert_not_called()
+
+    def test_sweetness_conflict_reply_uses_selected_value(self):
+        conflict = (
+            "Je cherche un arôme citron pour une boisson, avec une "
+            "sucrosité égale à 1, mais elle doit aussi être égale à 5."
+        )
+        history = no_requirement_history() + [
+            {"role": "user", "content": conflict},
+            {
+                "role": "assistant",
+                "content": api.format_sweetness_conflict_question([1, 5]),
+            },
+        ]
+        conversation = api.get_conversation_text("Je préfère 5.", history)
+        filters = api.detect_numeric_filters(conversation)
+        row = aroma_row("AR-citron-boissons", "Citron - boissons")
+        row["famille"] = "Agrumes"
+        row["sucrosite"] = 5
+        row["_similarity_score"] = 0.9
+        semantic_documents = [{
+            "metadata": {"source_id": row["aroma_id"]},
+            "score": 0.9,
+        }]
+
+        with (
+            patch.object(
+                api.rag,
+                "search_aromas",
+                return_value=semantic_documents,
+            ),
+            patch.object(
+                api,
+                "search_catalogue",
+                return_value=(
+                    [row],
+                    "Agrumes",
+                    "boissons",
+                    filters,
+                    None,
+                    [],
+                ),
+            ) as search_catalogue,
+            patch.object(
+                api,
+                "generate_client_guidance",
+                return_value={
+                    "status": "recommendations_ready",
+                    "answer": "Voici le résultat.",
+                    "recommended_ids": [row["aroma_id"]],
+                },
+            ) as generate_guidance,
+        ):
+            response = api.ask(api.SearchRequest(
+                question="Je préfère 5.",
+                history=history,
+            ))
+
+        self.assertEqual(filters[0]["value"], Decimal("5"))
+        self.assertEqual(response["status"], "recommendations_ready")
+        self.assertEqual(response["sources"][0]["sucrosite"], 5)
+        self.assertEqual(
+            search_catalogue.call_args.args[0],
+            conversation,
+        )
+        self.assertEqual(
+            generate_guidance.call_args.args[5][0]["value"],
+            Decimal("5"),
+        )
+
+    def test_ask_reasks_if_conflict_reply_does_not_choose_one_level(self):
+        conflict = (
+            "Je cherche un arôme citron pour une boisson, avec une "
+            "sucrosité égale à 1, mais elle doit aussi être égale à 5."
+        )
+        history = no_requirement_history() + [
+            {"role": "user", "content": conflict},
+            {
+                "role": "assistant",
+                "content": api.format_sweetness_conflict_question([1, 5]),
+            },
+        ]
+
+        with patch.object(api.rag, "search_aromas") as semantic_search:
+            response = api.ask(api.SearchRequest(
+                question="Je choisis 1 ou 5.",
+                history=history,
+            ))
+
+        self.assertEqual(response["status"], "needs_clarification")
+        self.assertIn("choisir un seul niveau", response["answer"].lower())
+        self.assertEqual(response["sources"], [])
+        semantic_search.assert_not_called()
+
+    def test_sweetness_conflict_detection_scopes_field_and_values(self):
+        price_constraint = (
+            "Je cherche un arôme citron pour une boisson, avec une "
+            "sucrosité égale à 1, mais le prix doit aussi être égal à 5."
+        )
+        repeated_value = (
+            "Je cherche un arôme citron avec une sucrosité égale à 3 "
+            "et une sucrosité égale à 3."
+        )
+        repeated_field = (
+            "Je cherche un arôme citron avec une sucrosité égale à 1 "
+            "et une sucrosité égale à 5."
+        )
+
+        self.assertEqual(
+            api.detect_conflicting_sweetness_values(price_constraint),
+            [],
+        )
+        self.assertEqual(
+            api.detect_conflicting_sweetness_values(repeated_value),
+            [],
+        )
+        self.assertEqual(
+            api.detect_conflicting_sweetness_values(repeated_field),
+            [1, 5],
+        )
 
     def test_qwen_chooses_only_among_missing_qualification_fields(self):
         with patch.object(
