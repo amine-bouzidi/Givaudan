@@ -26,12 +26,72 @@ def aroma_row(aroma_id: str, name: str) -> dict:
 
 
 class AromaSearchTests(unittest.TestCase):
+    def test_exact_aroma_profile_is_detected_separately_from_family(self):
+        question = "Je cherche un arôme chocolat pour un produit chocolat."
+
+        self.assertEqual(api.detect_aroma_profile(question), "chocolat")
+        self.assertEqual(api.detect_family(question), "Notes gourmandes")
+        self.assertEqual(api.detect_application(question), "chocolat")
+
+    def test_vanilla_is_not_used_for_a_chocolate_profile(self):
+        chocolate = aroma_row("AR-chocolat-chocolat", "Chocolat - chocolat")
+        vanilla = aroma_row("AR-vanille-chocolat", "Vanille - chocolat")
+
+        self.assertTrue(
+            api.row_matches_aroma_profile(chocolate, "chocolat")
+        )
+        self.assertFalse(
+            api.row_matches_aroma_profile(vanilla, "chocolat")
+        )
+
+    def test_sql_profile_filter_is_applied_for_chocolate(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = []
+        semantic_documents = [
+            {"metadata": {"source_id": "AR-chocolat-chocolat"}, "score": 0.9},
+            {"metadata": {"source_id": "AR-vanille-chocolat"}, "score": 0.85},
+        ]
+
+        with patch.object(api, "get_connection", return_value=connection):
+            api.search_catalogue(
+                "arôme chocolat pour un produit chocolat",
+                semantic_documents,
+                4,
+            )
+
+        query, parameters = cursor.execute.call_args.args
+        self.assertIn("split_part(nom", query)
+        self.assertIn("%chocolat%", parameters[-1])
+        self.assertIn("%chocolat%", parameters[-2])
+
     def test_citrus_family_and_biscuit_application_are_detected_separately(self):
         question = "Je cherche un arôme citron pour un biscuit."
 
         self.assertEqual(api.detect_family(question), "Agrumes")
         self.assertEqual(api.detect_application(question), "biscuits")
         self.assertIsNone(api.detect_family("un arôme pour biscuit"))
+
+    def test_application_detector_covers_food_aromas_application_values(self):
+        examples = {
+            "boisson": "boissons",
+            "biscuit": "biscuits",
+            "confiserie": "confiserie",
+            "dessert": "desserts",
+            "yaourt": "produits laitiers",
+            "glace": "glaces",
+            "pâtisserie": "pâtisserie",
+            "assaisonnement": "assaisonnements",
+            "plat préparé": "plats préparés",
+            "sauce": "sauces",
+            "snack": "snacks",
+            "soupe": "soupes",
+            "produit chocolat": "chocolat",
+        }
+
+        for phrase, expected in examples.items():
+            with self.subTest(phrase=phrase):
+                self.assertEqual(api.detect_application(phrase), expected)
 
     def test_build_source_exposes_frontend_card_fields(self):
         row = {

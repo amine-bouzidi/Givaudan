@@ -7,9 +7,10 @@ résultats filtrés.
 
 ## Prérequis
 
-- Python 3.10+
+- Python 3.11 (testé avec Python 3.11.9)
 - PostgreSQL avec la table `public.food_aromas`
 - Ollama lancé localement avec les modèles configurés
+- Ollama avec les modèles `qwen2.5:1.5b` et `nomic-embed-text`
 
 ## Installation
 
@@ -22,6 +23,10 @@ ollama pull qwen2.5:1.5b
 
 Configurer les variables PostgreSQL dans un fichier `.env` à la racine du
 projet :
+
+```powershell
+Copy-Item .env.example .env
+```
 
 ```dotenv
 DB_HOST=localhost

@@ -287,6 +287,13 @@ def detect_application(question: str) -> str | None:
         "yaourt": "produits laitiers",
         "produit laitier": "produits laitiers",
         "glace": "glaces",
+        "patisserie": "pâtisserie",
+        "assaisonnement": "assaisonnements",
+        "plat prepare": "plats préparés",
+        "sauce": "sauces",
+        "snack": "snacks",
+        "soupe": "soupes",
+        "produit chocolat": "chocolat",
     }
 
     for keyword in sorted(applications, key=len, reverse=True):
@@ -294,6 +301,53 @@ def detect_application(question: str) -> str | None:
             return applications[keyword]
 
     return None
+
+
+# --------------------------------------------------
+# DÉTECTION DU PROFIL AROMATIQUE PRÉCIS
+# --------------------------------------------------
+
+AROMA_PROFILES = {
+    "chocolat": ("chocolat", "cacao"),
+    "vanille": ("vanille",),
+    "caramel": ("caramel",),
+    "café": ("cafe", "café"),
+    "noisette": ("noisette",),
+    "biscuit": ("biscuit",),
+    "lactée": ("lactee", "lactée"),
+    "citron": ("citron",),
+    "lime": ("lime",),
+    "basilic": ("basilic",),
+    "menthe": ("menthe",),
+}
+
+
+def detect_aroma_profile(question: str) -> str | None:
+    q = normalize(question)
+    matches = [
+        profile
+        for profile, aliases in AROMA_PROFILES.items()
+        if any(alias in q for alias in aliases)
+    ]
+    return max(matches, key=len) if matches else None
+
+
+def row_matches_aroma_profile(row: dict, profile: str | None) -> bool:
+    if not profile:
+        return True
+
+    aliases = AROMA_PROFILES.get(profile, (profile,))
+    name = normalize(str(row.get("nom") or ""))
+    aroma_id = normalize(str(row.get("aroma_id") or ""))
+
+    if name:
+        primary_name = name.split("-", 1)[0].strip()
+        if any(alias in primary_name for alias in aliases):
+            return True
+
+    id_parts = aroma_id.split("-", 2)
+    primary_id = id_parts[1].strip() if len(id_parts) > 1 else id_parts[0].strip()
+    return any(alias in primary_id for alias in aliases)
 
 
 # --------------------------------------------------
@@ -579,6 +633,7 @@ def search_catalogue(
     semantic_documents: list[dict],
     top_k: int,
     ignored_criteria: set[str] | None = None,
+    preserve_profile: bool = False,
 ) -> tuple[
     list[dict],
     str | None,
@@ -590,6 +645,7 @@ def search_catalogue(
 
     ignored_criteria = ignored_criteria or set()
     ignore_all_filters = "all" in ignored_criteria
+    profile = detect_aroma_profile(question)
     family = (
         None
         if ignore_all_filters or "family" in ignored_criteria
@@ -723,6 +779,20 @@ def search_catalogue(
                     for certification in certifications
                 ])
 
+            if profile and (not ignore_all_filters or preserve_profile):
+                profile_aliases = AROMA_PROFILES.get(profile, (profile,))
+                query += """
+                    AND (
+                        lower(split_part(nom, '-', 1)) LIKE ANY(%s)
+                        OR lower(split_part(aroma_id, '-', 2)) LIKE ANY(%s)
+                    )
+                """
+                patterns = [
+                    f"%{alias}%"
+                    for alias in profile_aliases
+                ]
+                params.extend([patterns, patterns])
+
             cursor.execute(query, params)
             rows = [dict(row) for row in cursor.fetchall()]
 
@@ -731,9 +801,11 @@ def search_catalogue(
                 str(row["aroma_id"]),
                 0.0,
             )
+            row["_profile_match"] = row_matches_aroma_profile(row, profile)
 
         rows.sort(
             key=lambda row: (
+                0 if row["_profile_match"] else 1,
                 -row["_similarity_score"],
                 str(row["nom"]).casefold(),
             )
@@ -1470,7 +1542,20 @@ def generate_client_guidance(
     numeric_filters: list[dict],
     heat_filter: str | None,
     certification_filters: list[str],
+    aroma_profile: str | None = None,
 ) -> dict:
+    if aroma_profile is None:
+        aroma_profile = detect_aroma_profile(
+            " ".join([
+                str(question),
+                *[
+                    str(item.get("content", ""))
+                    for item in history
+                    if isinstance(item, dict)
+                ],
+            ])
+        )
+
     candidate_ids = [
         str(row["aroma_id"])
         for row in rows
@@ -1499,6 +1584,7 @@ def generate_client_guidance(
         for row in rows
     ]
     constraints = {
+        "profil_aromatique": aroma_profile,
         "famille": family,
         "application": application,
         "filtres_numeriques": numeric_filters,
@@ -1542,6 +1628,9 @@ def generate_client_guidance(
                 "Règles :\n"
                 "1. Utilise uniquement les faits des résultats du catalogue "
                 "fournis dans le dernier message.\n"
+                "11. Si un profil aromatique précis est indiqué, ne "
+                "recommande aucun arôme dont le nom ou l'identifiant n'est "
+                "pas compatible avec ce profil.\n"
                 "2. Ne recommande que les arômes présents dans ces résultats "
                 "et les familles compatibles indiquées.\n"
                 "3. N'invente ni prix, ni délai, ni certification, ni "
@@ -1652,6 +1741,20 @@ def generate_client_guidance(
         if unknown_ids:
             raise ValueError(
                 "Le modèle a sélectionné des arômes absents des résultats SQL."
+            )
+
+        incompatible_ids = {
+            source_id
+            for source_id in recommended_ids
+            if not row_matches_aroma_profile(
+                rows_by_id[source_id],
+                aroma_profile,
+            )
+        }
+        if incompatible_ids:
+            raise ValueError(
+                "Le modèle a sélectionné des arômes incompatibles "
+                "avec le profil aromatique demandé."
             )
 
         recommended_id_set = set(recommended_ids)
@@ -1917,6 +2020,7 @@ def ask(req: SearchRequest):
             semantic_documents,
             req.top_k,
             ignored_criteria={"all"},
+            preserve_profile=True,
         )
 
         if not rows:
@@ -1955,6 +2059,7 @@ def ask(req: SearchRequest):
             numeric_filters,
             heat_filter,
             certification_filters,
+            detect_aroma_profile(conversation),
         )
         recommended_ids = set(response.get("recommended_ids", []))
         recommended_rows = [
