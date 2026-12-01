@@ -57,6 +57,14 @@ archivées dans `resultats_sans_rag.json` et `resultats_api_ask.json`.
 - [Comparaison V1/V2 fondée sur l'API](./comparaison_v1_v2.md)
 - [Limites et biais de l'évaluation API](./limites_biais.md)
 - [Traces des tests d'hallucination et d'incertitude](./traces_3_tests_hallucinations.md)
+- [Traces des tests de résistance aux manipulations](./traces_3_tests_prompt_injection.md)
+- [Analyse des protections et limites](./analyse_tests_prompt_injection.md)
+- [Traces des tests de proactivité et d’action](./traces_3_tests_proactivite.md)
+- [Justification du niveau de proactivité et d’autonomie](./justification_proactivite_autonomie.md)
+- [Tableau des tests avant/après — tâche 7](./tableau_tests_avant_apres.md)
+- [PDF — Tableau des tests avant/après — tâche 7](./tableau_tests_avant_apres.pdf)
+- [Bilan argumenté et priorités d’amélioration — tâche 7](./bilan_mesurer_et_ameliorer.md)
+- [PDF — Bilan argumenté et priorités d’amélioration — tâche 7](./bilan_mesurer_et_ameliorer.pdf)
 - [Trame de démonstration](./trame_demo.md)
 - `evaluer_api_ask.py` — appelle `/aromes`, `/openapi.json` et `/ask`, puis
   produit les artefacts API listés ci-dessus.
@@ -78,6 +86,7 @@ champs commerciaux synthétiques ne sont pas des données produits vérifiées.
 
 ## Validation
 
-Les 33 tests unitaires présents dans `tests/` passent dans l'environnement
-local vérifié le 13 novembre 2026. Les réponses et métriques des deux
-configurations sont archivées dans ce dossier.
+Les 56 tests unitaires présents dans `tests/test_conversation_rag.py` passent
+dans l'environnement local vérifié le 1 décembre 2026. Pylance ne signale
+aucun diagnostic dans `api.py`, `rag.py` et le module de test. Les réponses
+et métriques des deux configurations sont archivées dans ce dossier.
