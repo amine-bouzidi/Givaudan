@@ -91,7 +91,16 @@ aider à préciser la demande. Écrire `quit` pour fermer la conversation.
    recherche de produits.
    Si plusieurs niveaux explicites de sucrosité sont incompatibles (par
    exemple 1 et 5), l'API demande lequel retenir avant la recherche ; le choix
-   du client est appliqué au tour suivant.
+   du client est appliqué au tour suivant. Le même contrôle bloque les
+   contraintes numériques incompatibles sur le prix, le délai et le volume
+   minimum, ainsi que les profils aromatiques, familles ou applications
+   multiples pour un filtre à valeur unique, les exigences opposées de
+   traitement thermique et une certification demandée en même temps qu'une
+   absence d'exigence.
+   Pour ces autres conflits, l'API demande au client de reformuler sa demande
+   complète. Les plages numériques compatibles, les alternatives reliées par
+   « ou » et plusieurs certifications compatibles (par exemple bio et vegan)
+   ne sont pas signalées comme des contradictions.
 4. Une fois la demande qualifiée, calcule l'embedding et classe les candidats
    par similarité cosinus dans ChromaDB.
 5. Applique les contraintes prises en charge dans PostgreSQL et demande à

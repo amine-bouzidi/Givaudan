@@ -429,7 +429,9 @@ class AromaSearchTests(unittest.TestCase):
                 history=history,
             ))
 
+        self.assertEqual(len(filters), 1)
         self.assertEqual(filters[0]["value"], Decimal("5"))
+        self.assertNotIn("sucrosite egale a 1", conversation)
         self.assertEqual(response["status"], "recommendations_ready")
         self.assertEqual(response["sources"][0]["sucrosite"], 5)
         self.assertEqual(
@@ -491,6 +493,251 @@ class AromaSearchTests(unittest.TestCase):
             api.detect_conflicting_sweetness_values(repeated_field),
             [1, 5],
         )
+
+    def test_numeric_conflicts_cover_every_supported_numeric_field(self):
+        examples = {
+            "sucrosite": (
+                "Je cherche citron pour boisson, sucrosité <= 1 "
+                "et sucrosité >= 5."
+            ),
+            "prix_indicatif_eur_kg": (
+                "Je cherche citron pour boisson, prix <= 10 et prix >= 50."
+            ),
+            "delai_jours": (
+                "Je cherche citron pour boisson, délai <= 10 et délai >= 30."
+            ),
+            "volume_minimum_kg": (
+                "Je cherche citron pour boisson, volume minimum <= 5 "
+                "et volume minimum >= 20."
+            ),
+        }
+
+        for field, question in examples.items():
+            with self.subTest(field=field):
+                conflict = api.detect_request_conflict(question)
+                self.assertIsNotNone(conflict)
+                self.assertEqual(conflict[0], field)
+
+    def test_numeric_compatibility_and_or_alternatives_are_not_conflicts(self):
+        compatible_range = (
+            "Je cherche citron pour boisson, prix >= 10 et prix <= 20."
+        )
+        alternative_ranges = (
+            "Je cherche citron pour boisson, prix <= 10 ou prix >= 50."
+        )
+        strict_boundary_conflict = (
+            "Je cherche citron pour boisson, prix > 10 et prix <= 10."
+        )
+        inclusive_boundary = (
+            "Je cherche citron pour boisson, prix >= 10 et prix <= 10."
+        )
+        contradictory_branch = (
+            "Je cherche citron pour boisson, prix <= 10 et prix >= 50 "
+            "ou prix >= 60."
+        )
+
+        self.assertIsNone(api.detect_request_conflict(compatible_range))
+        self.assertIsNone(api.detect_request_conflict(alternative_ranges))
+        self.assertIsNotNone(
+            api.detect_request_conflict(strict_boundary_conflict)
+        )
+        self.assertIsNone(api.detect_request_conflict(inclusive_boundary))
+        self.assertEqual(
+            len(api.detect_numeric_filters(compatible_range)),
+            2,
+        )
+        self.assertEqual(
+            len(api.detect_numeric_filters(alternative_ranges)),
+            1,
+        )
+        self.assertEqual(
+            api.detect_numeric_filters(contradictory_branch)[0]["value"],
+            Decimal("60"),
+        )
+
+    def test_single_value_conflicts_cover_family_and_application(self):
+        family_conflict = (
+            "Je cherche fruits rouges et fruits tropicaux pour une boisson."
+        )
+        profile_conflict = (
+            "Je cherche un arôme chocolat et vanille pour un dessert."
+        )
+        application_conflict = (
+            "Je cherche un arôme citron pour une boisson et une confiserie."
+        )
+        family_alternative = (
+            "Je cherche fruits rouges ou fruits tropicaux pour une boisson."
+        )
+        profile_alternative = (
+            "Je cherche un arôme chocolat ou vanille pour un dessert."
+        )
+        chocolate_for_biscuit = (
+            "Je cherche un arôme chocolat pour un biscuit."
+        )
+
+        self.assertEqual(
+            api.detect_request_conflict(family_conflict)[0],
+            "family",
+        )
+        self.assertEqual(
+            api.detect_request_conflict(profile_conflict)[0],
+            "aroma_profile",
+        )
+        self.assertEqual(
+            api.detect_request_conflict(application_conflict)[0],
+            "application",
+        )
+        self.assertIsNone(api.detect_request_conflict(family_alternative))
+        self.assertIsNone(api.detect_request_conflict(profile_alternative))
+        self.assertIsNone(api.detect_request_conflict(chocolate_for_biscuit))
+
+    def test_certification_and_heat_conflicts_avoid_compatible_requirements(self):
+        certification_conflict = (
+            "Je cherche un arôme bio mais sans certification pour une boisson."
+        )
+        compatible_certifications = (
+            "Je cherche un arôme bio et vegan pour une boisson."
+        )
+        negated_certification = (
+            "Je cherche un arôme sans besoin de certification bio pour une boisson."
+        )
+        heat_conflict = (
+            "Je cherche un arôme pasteurisé mais pas pasteurisé pour une boisson."
+        )
+        compatible_heat_requirements = (
+            "Je cherche un arôme sans cuisson mais pasteurisé pour une boisson."
+        )
+
+        self.assertEqual(
+            api.detect_request_conflict(certification_conflict)[0],
+            "certifications",
+        )
+        self.assertIsNone(
+            api.detect_request_conflict(compatible_certifications)
+        )
+        self.assertIsNone(
+            api.detect_request_conflict(negated_certification)
+        )
+        self.assertEqual(api.detect_certifications(negated_certification), [])
+        self.assertEqual(
+            api.detect_request_conflict(heat_conflict)[0],
+            "heat",
+        )
+        self.assertIsNone(
+            api.detect_request_conflict(compatible_heat_requirements)
+        )
+
+    def test_explicit_no_heat_or_certification_requirement_is_recognized(self):
+        heat_request = "Je cherche citron pour boisson sans cuisson."
+        certification_request = (
+            "Je cherche citron pour boisson sans exigence de certification."
+        )
+
+        self.assertIsNone(api.detect_heat_filter(heat_request))
+        self.assertFalse(api.get_missing_qualification_for_slot(
+            "heat",
+            heat_request,
+            [],
+            heat_request,
+        ))
+        self.assertTrue(
+            api.has_no_certification_requirement(certification_request)
+        )
+        self.assertFalse(api.get_missing_qualification_for_slot(
+            "certifications",
+            certification_request,
+            [],
+            certification_request,
+        ))
+
+    def test_ask_clarifies_conflicts_across_criteria_before_search(self):
+        questions = [
+            "Je cherche citron pour boisson, prix <= 10 et prix >= 50.",
+            "Je cherche citron et vanille pour une boisson.",
+            "Je cherche fruits rouges et fruits tropicaux pour une boisson.",
+            "Je cherche chocolat et vanille pour un dessert.",
+            "Je cherche citron pour une boisson et une confiserie.",
+            "Je cherche citron pasteurisé mais pas pasteurisé pour boisson.",
+            "Je cherche citron bio mais sans certification pour boisson.",
+        ]
+
+        for question in questions:
+            with self.subTest(question=question):
+                with patch.object(api.rag, "search_aromas") as semantic_search:
+                    response = api.ask(api.SearchRequest(
+                        question=question,
+                        history=no_requirement_history(),
+                    ))
+
+                self.assertEqual(response["status"], "needs_clarification")
+                self.assertIn("reformulez votre demande complète", response["answer"].lower())
+                self.assertEqual(response["sources"], [])
+                self.assertEqual(response["suggestions"], [])
+                semantic_search.assert_not_called()
+
+    def test_generic_conflict_followup_discards_the_conflicting_turn(self):
+        conflicting_request = (
+            "Je cherche citron pour boisson avec prix <= 10 et prix >= 50."
+        )
+        history = no_requirement_history() + [
+            {"role": "user", "content": conflicting_request},
+            {
+                "role": "assistant",
+                "content": api.format_criteria_conflict_question(
+                    ("prix_indicatif_eur_kg", ["<= 10", ">= 50"])
+                ),
+            },
+        ]
+        question = (
+            "Je cherche citron pour boisson, sucrosité égale à 3 "
+            "et prix inférieur ou égal à 10."
+        )
+        row = aroma_row("AR-citron-boissons", "Citron - boissons")
+        row["famille"] = "Agrumes"
+        row["sucrosite"] = 3
+        row["_similarity_score"] = 0.9
+        semantic_documents = [{
+            "metadata": {"source_id": row["aroma_id"]},
+            "score": 0.9,
+        }]
+
+        with (
+            patch.object(
+                api.rag,
+                "search_aromas",
+                return_value=semantic_documents,
+            ) as semantic_search,
+            patch.object(
+                api,
+                "search_catalogue",
+                return_value=(
+                    [row],
+                    "Agrumes",
+                    "boissons",
+                    [],
+                    None,
+                    [],
+                ),
+            ),
+            patch.object(
+                api,
+                "generate_client_guidance",
+                return_value={
+                    "status": "recommendations_ready",
+                    "answer": "Voici le résultat.",
+                    "recommended_ids": [row["aroma_id"]],
+                },
+            ),
+        ):
+            response = api.ask(api.SearchRequest(
+                question=question,
+                history=history,
+            ))
+
+        self.assertEqual(response["status"], "recommendations_ready")
+        semantic_query = semantic_search.call_args.args[0]
+        self.assertNotIn(">= 50", semantic_query)
+        self.assertIn("prix inférieur ou égal à 10", semantic_query)
 
     def test_qwen_chooses_only_among_missing_qualification_fields(self):
         with patch.object(

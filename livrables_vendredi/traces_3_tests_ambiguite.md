@@ -86,6 +86,18 @@ demande quel niveau retenir. Ils vérifient aussi qu'une réponse `5` devient le
 filtre utilisé ensuite. Cette vérification a été faite par tests unitaires,
 pas par un nouvel appel HTTP.
 
+**Extension des contrôles :** des tests unitaires couvrent également les
+contradictions numériques sur le prix, le délai et le volume minimum, les
+valeurs multiples de profil aromatique, de famille ou d'application, les
+indications opposées sur le traitement thermique et l'association d'une
+certification avec « aucune exigence ». Ils vérifient aussi que les plages
+compatibles, les alternatives reliées par « ou » et des certifications
+compatibles comme bio et vegan ne sont pas bloquées comme des contradictions.
+Pour ces nouveaux cas, l'API demande de reformuler la demande complète avant
+de reprendre la recherche.
+Ces scénarios n'ont pas encore fait l'objet d'appels HTTP réels : ce sont des
+résultats de tests automatisés, et non des observations en production.
+
 ## Bilan
 
 Sur ces essais, l'API pose une question ciblée pour les deux besoins incomplets

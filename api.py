@@ -111,12 +111,22 @@ def get_conversation_text(
         if isinstance(item, dict)
     ] + [{"role": "user", "content": question}]
 
-    for item in conversation_messages:
+    for index, item in enumerate(conversation_messages):
         if (
             item.get("role") == "user"
             and isinstance(item.get("content"), str)
         ):
-            messages.append(item["content"])
+            content = item["content"]
+            if (
+                index + 1 < len(conversation_messages)
+                and conversation_messages[index + 1].get("role")
+                == "assistant"
+                and is_sweetness_conflict_question(
+                    str(conversation_messages[index + 1].get("content", ""))
+                )
+            ):
+                content = remove_sweetness_conflicting_constraints(content)
+            messages.append(content)
 
     for index, item in enumerate(conversation_messages[:-2]):
         if item.get("role") != "assistant":
@@ -230,51 +240,46 @@ def is_no_requirement(answer: str) -> bool:
 # DÉTECTION DE LA FAMILLE
 # --------------------------------------------------
 
+FAMILY_KEYWORDS = {
+    "fruits rouges": "Fruits rouges",
+    "fruit rouge": "Fruits rouges",
+    "fraise": "Fruits rouges",
+    "framboise": "Fruits rouges",
+    "cerise": "Fruits rouges",
+    "fruits tropicaux": "Fruits tropicaux",
+    "fruit tropical": "Fruits tropicaux",
+    "fruit exotique": "Fruits tropicaux",
+    "fruits exotiques": "Fruits tropicaux",
+    "exotique": "Fruits tropicaux",
+    "mangue": "Fruits tropicaux",
+    "ananas": "Fruits tropicaux",
+    "passion": "Fruits tropicaux",
+    "agrum": "Agrumes",
+    "citron": "Agrumes",
+    "orange": "Agrumes",
+    "pamplemousse": "Agrumes",
+    "mandarine": "Agrumes",
+    "gourmand": "Notes gourmandes",
+    "vanille": "Notes gourmandes",
+    "caramel": "Notes gourmandes",
+    "chocolat": "Notes gourmandes",
+    "epice": "Herbes et épices",
+    "herbe": "Herbes et épices",
+    "gingembre": "Herbes et épices",
+    "cardamome": "Herbes et épices",
+    "cannelle": "Herbes et épices",
+    "poivre": "Herbes et épices",
+    "sale": "Notes salées",
+    "umami": "Notes salées",
+    "bouillon": "Notes salées",
+}
+
+
 def detect_family(question: str) -> str | None:
     q = normalize(question)
-
-    families = {
-        "fruits rouges": "Fruits rouges",
-        "fruit rouge": "Fruits rouges",
-        "fraise": "Fruits rouges",
-        "framboise": "Fruits rouges",
-        "cerise": "Fruits rouges",
-
-        "fruits tropicaux": "Fruits tropicaux",
-        "fruit tropical": "Fruits tropicaux",
-        "fruit exotique": "Fruits tropicaux",
-        "fruits exotiques": "Fruits tropicaux",
-        "exotique": "Fruits tropicaux",
-        "mangue": "Fruits tropicaux",
-        "ananas": "Fruits tropicaux",
-        "passion": "Fruits tropicaux",
-
-        "agrum": "Agrumes",
-        "citron": "Agrumes",
-        "orange": "Agrumes",
-        "pamplemousse": "Agrumes",
-        "mandarine": "Agrumes",
-
-        "gourmand": "Notes gourmandes",
-        "vanille": "Notes gourmandes",
-        "caramel": "Notes gourmandes",
-        "chocolat": "Notes gourmandes",
-
-        "epice": "Herbes et épices",
-        "herbe": "Herbes et épices",
-        "gingembre": "Herbes et épices",
-        "cardamome": "Herbes et épices",
-        "cannelle": "Herbes et épices",
-        "poivre": "Herbes et épices",
-
-        "sale": "Notes salées",
-        "umami": "Notes salées",
-        "bouillon": "Notes salées",
-    }
-
-    for keyword in sorted(families, key=len, reverse=True):
+    for keyword in sorted(FAMILY_KEYWORDS, key=len, reverse=True):
         if keyword in q:
-            return families[keyword]
+            return FAMILY_KEYWORDS[keyword]
 
     return None
 
@@ -283,29 +288,29 @@ def detect_family(question: str) -> str | None:
 # DÉTECTION DE L'APPLICATION
 # --------------------------------------------------
 
+APPLICATION_KEYWORDS = {
+    "boisson": "boissons",
+    "biscuit": "biscuits",
+    "confiserie": "confiserie",
+    "dessert": "desserts",
+    "yaourt": "produits laitiers",
+    "produit laitier": "produits laitiers",
+    "glace": "glaces",
+    "patisserie": "pâtisserie",
+    "assaisonnement": "assaisonnements",
+    "plat prepare": "plats préparés",
+    "sauce": "sauces",
+    "snack": "snacks",
+    "soupe": "soupes",
+    "produit chocolat": "chocolat",
+}
+
+
 def detect_application(question: str) -> str | None:
     q = normalize(question)
-
-    applications = {
-        "boisson": "boissons",
-        "biscuit": "biscuits",
-        "confiserie": "confiserie",
-        "dessert": "desserts",
-        "yaourt": "produits laitiers",
-        "produit laitier": "produits laitiers",
-        "glace": "glaces",
-        "patisserie": "pâtisserie",
-        "assaisonnement": "assaisonnements",
-        "plat prepare": "plats préparés",
-        "sauce": "sauces",
-        "snack": "snacks",
-        "soupe": "soupes",
-        "produit chocolat": "chocolat",
-    }
-
-    for keyword in sorted(applications, key=len, reverse=True):
+    for keyword in sorted(APPLICATION_KEYWORDS, key=len, reverse=True):
         if keyword in q:
-            return applications[keyword]
+            return APPLICATION_KEYWORDS[keyword]
 
     return None
 
@@ -326,6 +331,12 @@ AROMA_PROFILES = {
     "lime": ("lime",),
     "basilic": ("basilic",),
     "menthe": ("menthe",),
+}
+
+AROMA_PROFILE_KEYWORDS = {
+    alias: profile
+    for profile, aliases in AROMA_PROFILES.items()
+    for alias in aliases
 }
 
 
@@ -487,6 +498,44 @@ def detect_conflicting_sweetness_values(question: str) -> list[int]:
     return values if len(values) > 1 else []
 
 
+def remove_sweetness_conflicting_constraints(question: str) -> str:
+    q = normalize(question)
+    constraint_pattern = (
+        r"(?<!\w)sucrosite(?!\w)\s*(?:est\s*)?"
+        r"(?:=|egal(?:e)?\s+a|exactement)\s*[1-5]\b"
+    )
+    spans = [
+        match.span()
+        for match in re.finditer(constraint_pattern, q)
+    ]
+
+    if len(spans) == 1:
+        continuation = q[spans[0][1]:]
+        anaphoric_constraint = re.search(
+            r"\b(?:mais|et|pourtant|cependant)\b[^.!?]{0,40}?"
+            r"\b(?:elle|il)\b[^.!?]{0,40}?\b(?:doit|devrait)\b"
+            r"[^.!?]{0,30}?\begal(?:e)?\s+a\s*[1-5]\b",
+            continuation,
+        )
+        if anaphoric_constraint:
+            spans.append((
+                spans[0][1] + anaphoric_constraint.start(),
+                spans[0][1] + anaphoric_constraint.end(),
+            ))
+
+    for start, end in sorted(spans, reverse=True):
+        prefix = q[:start]
+        with_prefix = re.search(r"\bavec\s+$", prefix)
+        if with_prefix:
+            start = with_prefix.start()
+        q = q[:start] + q[end:]
+
+    q = re.sub(r"\s+([,.;])", r"\1", q)
+    q = re.sub(r",\s*,", ",", q)
+    q = re.sub(r",\s*\.", ".", q)
+    return q.strip(" ,;")
+
+
 def format_sweetness_conflict_question(values: list[int]) -> str:
     values_text = " et ".join(str(value) for value in values)
     return (
@@ -517,21 +566,44 @@ def is_sweetness_conflict_question(question: str) -> bool:
 # DÉTECTION DE LA TENUE À LA CHALEUR
 # --------------------------------------------------
 
-def detect_heat_filter(question: str) -> str | None:
+HEAT_KEYWORDS = {
+    "pasteurise": "pasteurisation",
+    "pasteurisation": "pasteurisation",
+    "cuisson": "cuisson",
+    "haute temperature": "chaleur",
+    "haute chaleur": "chaleur",
+    "resistant a la chaleur": "chaleur",
+    "resistance a la chaleur": "chaleur",
+    "tenue a la chaleur": "chaleur",
+    "traitement thermique": "chaleur",
+}
+
+
+def detect_heat_mentions(question: str) -> tuple[set[str], set[str]]:
     q = normalize(question)
+    positive = set()
+    negative = set()
 
-    heat_keywords = [
-        "pasteurise",
-        "pasteurisation",
-        "cuisson",
-        "haute temperature",
-        "haute chaleur",
-        "resistant a la chaleur",
-        "resistance a la chaleur",
-        "tenue a la chaleur",
-    ]
+    for keyword, category in sorted(
+        HEAT_KEYWORDS.items(),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    ):
+        for match in re.finditer(re.escape(keyword), q):
+            preceding_text = q[max(0, match.start() - 40):match.start()]
+            is_negated = re.search(
+                r"\b(?:pas\s+(?:de\s+)?|sans\s+|aucun(?:e)?\s+)"
+                r"(?:traitement\s+)?$",
+                preceding_text,
+            )
+            (negative if is_negated else positive).add(category)
 
-    if any(keyword in q for keyword in heat_keywords):
+    return positive, negative
+
+
+def detect_heat_filter(question: str) -> str | None:
+    positive, _ = detect_heat_mentions(question)
+    if positive:
         return "élevée"
 
     return None
@@ -551,11 +623,70 @@ CERTIFICATION_KEYWORDS = (
 
 def detect_certifications(question: str) -> list[str]:
     q = normalize(question)
-    return [
-        certification
-        for certification in CERTIFICATION_KEYWORDS
-        if re.search(r"(?<!\w)" + re.escape(certification) + r"(?!\w)", q)
+    detected = []
+    for certification in CERTIFICATION_KEYWORDS:
+        pattern = r"(?<!\w)" + re.escape(certification) + r"(?!\w)"
+        for match in re.finditer(pattern, q):
+            preceding_text = q[max(0, match.start() - 50):match.start()]
+            if re.search(
+                r"\b(?:pas\s+(?:besoin\s+de\s+)?"
+                r"(?:d['’]exigence\s+de\s+|de\s+)?"
+                r"|sans\s+(?:(?:besoin|exigence)\s+de\s+)?"
+                r"certification\s+"
+                r"|aucune?\s+(?:exigence\s+de\s+)?certification\s+)$",
+                preceding_text,
+            ):
+                continue
+            detected.append(certification)
+            break
+    return detected
+
+
+NO_CERTIFICATION_PATTERNS = (
+    r"\b(?:aucune|sans)\s+"
+    r"(?:(?:besoin|exigence)\s+de\s+)?certification\b",
+    r"\bpas\s+(?:besoin\s+de\s+|d['’]exigence\s+de\s+|de\s+)"
+    r"certification\b",
+)
+
+
+def detect_certification_conflict(question: str) -> bool:
+    q = normalize(question)
+    positive_certifications = detect_certifications(question)
+    if not positive_certifications:
+        return False
+
+    no_certification_spans = [
+        match.span()
+        for pattern in NO_CERTIFICATION_PATTERNS
+        for match in re.finditer(pattern, q)
     ]
+    positive_spans = [
+        match.span()
+        for certification in positive_certifications
+        for match in re.finditer(
+            r"(?<!\w)" + re.escape(certification) + r"(?!\w)",
+            q,
+        )
+    ]
+
+    return any(
+        not re.search(
+            r"\bou\b",
+            q[min(certification_span[1], no_certification_span[1]):
+              max(certification_span[0], no_certification_span[0])],
+        )
+        for certification_span in positive_spans
+        for no_certification_span in no_certification_spans
+    )
+
+
+def has_no_certification_requirement(question: str) -> bool:
+    q = normalize(question)
+    return any(
+        re.search(pattern, q)
+        for pattern in NO_CERTIFICATION_PATTERNS
+    )
 
 
 # --------------------------------------------------
@@ -630,9 +761,9 @@ OPERATORS = [
 ]
 
 
-def detect_numeric_filters(question: str) -> list[dict]:
+def parse_numeric_constraints(question: str) -> list[dict]:
     q = normalize(question)
-    filters = []
+    constraints = []
 
     for field in NUMERIC_FIELDS.values():
         aliases = sorted(
@@ -640,6 +771,7 @@ def detect_numeric_filters(question: str) -> list[dict]:
             key=len,
             reverse=True,
         )
+        field_spans = set()
 
         for alias in aliases:
             alias_pattern = (
@@ -658,34 +790,292 @@ def detect_numeric_filters(question: str) -> list[dict]:
                     + r"\s*(-?\d+(?:[.,]\d+)?)"
                 )
 
-                match = re.search(pattern, q)
+                for match in re.finditer(pattern, q):
+                    raw_value = match.group(1).replace(",", ".")
+                    try:
+                        value = Decimal(raw_value)
+                    except InvalidOperation:
+                        continue
 
-                if not match:
-                    continue
+                    span = match.span()
+                    if span in field_spans:
+                        continue
+                    field_spans.add(span)
+                    constraints.append({
+                        "column": field["column"],
+                        "label": field["label"],
+                        "operator": sql_operator,
+                        "value": value,
+                        "start": match.start(),
+                        "end": match.end(),
+                    })
 
-                raw_value = match.group(1).replace(",", ".")
+    return sorted(constraints, key=lambda item: item["start"])
 
-                try:
-                    value = Decimal(raw_value)
-                except InvalidOperation:
-                    continue
 
-                filters.append({
-                    "column": field["column"],
-                    "label": field["label"],
-                    "operator": sql_operator,
-                    "value": value,
-                })
+def detect_numeric_filters(question: str) -> list[dict]:
+    q = normalize(question)
+    constraints = parse_numeric_constraints(question)
+    filters = []
 
-                break
-
-            if any(
-                item["column"] == field["column"]
-                for item in filters
-            ):
-                break
+    for field in NUMERIC_FIELDS.values():
+        field_constraints = [
+            item
+            for item in constraints
+            if item["column"] == field["column"]
+        ]
+        alternatives = split_numeric_alternatives(
+            field_constraints,
+            q,
+        )
+        selected = next(
+            (
+                branch
+                for branch in alternatives
+                if numeric_constraints_are_compatible(branch)
+            ),
+            alternatives[0],
+        )
+        filters.extend({
+            key: value
+            for key, value in item.items()
+            if key not in {"start", "end"}
+        } for item in selected)
 
     return filters
+
+
+def numeric_constraints_are_compatible(
+    constraints: list[dict],
+) -> bool:
+    lower_bound = None
+    lower_inclusive = True
+    upper_bound = None
+    upper_inclusive = True
+
+    for constraint in constraints:
+        operator = constraint["operator"]
+        value = constraint["value"]
+        if operator in {">", ">="}:
+            inclusive = operator == ">="
+            if (
+                lower_bound is None
+                or value > lower_bound
+                or (
+                    value == lower_bound
+                    and not inclusive
+                )
+            ):
+                lower_bound = value
+                lower_inclusive = inclusive
+        elif operator in {"<", "<="}:
+            inclusive = operator == "<="
+            if (
+                upper_bound is None
+                or value < upper_bound
+                or (
+                    value == upper_bound
+                    and not inclusive
+                )
+            ):
+                upper_bound = value
+                upper_inclusive = inclusive
+        elif operator == "=":
+            if lower_bound is None or value > lower_bound:
+                lower_bound = value
+                lower_inclusive = True
+            if upper_bound is None or value < upper_bound:
+                upper_bound = value
+                upper_inclusive = True
+
+    if lower_bound is None or upper_bound is None:
+        return True
+    if lower_bound < upper_bound:
+        return True
+    return (
+        lower_bound == upper_bound
+        and lower_inclusive
+        and upper_inclusive
+    )
+
+
+def split_numeric_alternatives(
+    constraints: list[dict],
+    normalized_question: str,
+) -> list[list[dict]]:
+    alternatives = [[]]
+    previous_end = None
+    for constraint in constraints:
+        if (
+            previous_end is not None
+            and re.search(
+                r"\bou\b",
+                normalized_question[
+                    previous_end:constraint["start"]
+                ],
+            )
+        ):
+            alternatives.append([])
+        alternatives[-1].append(constraint)
+        previous_end = constraint["end"]
+    return alternatives
+
+
+def find_single_value_mentions(
+    question: str,
+    keywords: dict[str, str],
+) -> list[tuple[int, int, str]]:
+    q = normalize(question)
+    mentions = []
+    for keyword, value in keywords.items():
+        for match in re.finditer(re.escape(keyword), q):
+            preceding_text = q[max(0, match.start() - 30):match.start()]
+            if re.search(
+                r"\b(?:pas|sans|sauf|ni|non)\s+(?:de\s+)?$",
+                preceding_text,
+            ):
+                continue
+            mentions.append((match.start(), match.end(), value))
+
+    mentions.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    filtered_mentions = []
+    for mention in mentions:
+        if any(
+            mention[0] < kept[1]
+            and kept[0] < mention[1]
+            for kept in filtered_mentions
+        ):
+            continue
+        filtered_mentions.append(mention)
+    return filtered_mentions
+
+
+def detect_single_value_conflict(
+    question: str,
+    keywords: dict[str, str],
+) -> list[str]:
+    q = normalize(question)
+    mentions = find_single_value_mentions(question, keywords)
+    distinct_values = list(dict.fromkeys(
+        mention[2]
+        for mention in mentions
+    ))
+    if len(distinct_values) < 2:
+        return []
+
+    for previous, current in zip(mentions, mentions[1:]):
+        if previous[2] == current[2]:
+            continue
+        connector = q[previous[1]:current[0]]
+        if not re.search(r"\bou\b", connector):
+            return distinct_values
+    return []
+
+
+def detect_aroma_profile_conflict(question: str) -> list[str]:
+    q = normalize(question)
+    keywords = AROMA_PROFILE_KEYWORDS
+    if re.search(
+        r"\b(?:pour|dans)\s+(?:(?:un|une|les|des)\s+)?biscuits?\b",
+        q,
+    ):
+        keywords = {
+            alias: profile
+            for alias, profile in AROMA_PROFILE_KEYWORDS.items()
+            if alias != "biscuit"
+        }
+    return detect_single_value_conflict(question, keywords)
+
+
+def detect_request_conflict(
+    question: str,
+) -> tuple[str, list[str]] | None:
+    sweetness_values = detect_conflicting_sweetness_values(question)
+    if sweetness_values:
+        return "sucrosite", [str(value) for value in sweetness_values]
+
+    normalized_question = normalize(question)
+    constraints = parse_numeric_constraints(question)
+    for field in NUMERIC_FIELDS.values():
+        field_constraints = [
+            item
+            for item in constraints
+            if item["column"] == field["column"]
+        ]
+        alternatives = split_numeric_alternatives(
+            field_constraints,
+            normalized_question,
+        )
+        if alternatives and not any(
+            numeric_constraints_are_compatible(branch)
+            for branch in alternatives
+        ):
+            return field["column"], [
+                f"{item['operator']} {item['value']}"
+                for item in field_constraints
+            ]
+
+    profile_conflicts = detect_aroma_profile_conflict(question)
+    if profile_conflicts:
+        return "aroma_profile", profile_conflicts
+
+    family_conflicts = detect_single_value_conflict(
+        question,
+        FAMILY_KEYWORDS,
+    )
+    if family_conflicts:
+        return "family", family_conflicts
+
+    application_conflicts = detect_single_value_conflict(
+        question,
+        APPLICATION_KEYWORDS,
+    )
+    if application_conflicts:
+        return "application", application_conflicts
+
+    positive_heat, negative_heat = detect_heat_mentions(question)
+    heat_conflicts = positive_heat & negative_heat
+    if "chaleur" in negative_heat:
+        heat_conflicts.update(positive_heat)
+    if heat_conflicts:
+        return "heat", sorted(heat_conflicts)
+
+    if detect_certification_conflict(question):
+        return "certifications", [
+            *detect_certifications(question),
+            "aucune certification",
+        ]
+
+    return None
+
+
+def format_criteria_conflict_question(
+    conflict: tuple[str, list[str]],
+) -> str:
+    field, values = conflict
+    labels = {
+        "sucrosite": "la sucrosité",
+        "prix_indicatif_eur_kg": "le prix",
+        "delai_jours": "le délai",
+        "volume_minimum_kg": "le volume minimum",
+        "aroma_profile": "le profil aromatique",
+        "family": "l’univers aromatique",
+        "application": "l’application",
+        "heat": "le traitement thermique",
+        "certifications": "les certifications",
+    }
+    values_text = ", ".join(values)
+    return (
+        "Votre demande contient des critères incompatibles ou ambigus pour "
+        f"{labels[field]} ({values_text}). Reformulez votre demande complète "
+        "en ne gardant qu’une seule valeur cohérente pour ce critère."
+    )
+
+
+def is_criteria_conflict_question(question: str) -> bool:
+    return normalize(question).startswith(
+        "votre demande contient des criteres incompatibles ou ambigus"
+    )
 
 
 # --------------------------------------------------
@@ -1523,7 +1913,20 @@ def get_missing_qualification_for_slot(
         "heat": bool(detect_heat_filter(conversation)),
         "certifications": bool(detect_certifications(conversation)),
     }
-    return not detected[slot] and not answered_without_requirement
+    current_no_requirement = (
+        slot == "heat"
+        and is_no_requirement(question)
+        and not detect_heat_filter(question)
+    ) or (
+        slot == "certifications"
+        and has_no_certification_requirement(question)
+        and not detect_certifications(question)
+    )
+    return (
+        not detected[slot]
+        and not answered_without_requirement
+        and not current_no_requirement
+    )
 
 
 def choose_next_qualification(
@@ -2004,9 +2407,37 @@ def search(req: SearchRequest):
 )
 def ask(req: SearchRequest):
     history = [item.model_dump() for item in req.history]
-    selection_response = handle_selection_followup(
-        req.question,
-        history,
+    criteria_conflict_followup = False
+    last_assistant = next(
+        (
+            item
+            for item in reversed(history)
+            if item.get("role") == "assistant"
+        ),
+        None,
+    )
+    if (
+        last_assistant
+        and is_criteria_conflict_question(
+            str(last_assistant.get("content", ""))
+        )
+    ):
+        for index in range(len(history) - 1, 0, -1):
+            if (
+                history[index].get("role") == "assistant"
+                and is_criteria_conflict_question(
+                    str(history[index].get("content", ""))
+                )
+                and history[index - 1].get("role") == "user"
+            ):
+                history = history[:index - 1] + history[index + 1:]
+                criteria_conflict_followup = True
+                break
+
+    selection_response = (
+            None
+            if criteria_conflict_followup
+            else handle_selection_followup(req.question, history)
     )
     if selection_response is not None:
         return selection_response
@@ -2049,6 +2480,19 @@ def ask(req: SearchRequest):
             "status": "needs_clarification",
             "answer": format_sweetness_conflict_question(
                 sweetness_conflicts
+            ),
+            "model": config.LLM_MODEL,
+            "sources": [],
+            "suggestions": [],
+        }
+
+    criteria_conflict = detect_request_conflict(req.question)
+    if criteria_conflict:
+        return {
+            "question": req.question,
+            "status": "needs_clarification",
+            "answer": format_criteria_conflict_question(
+                criteria_conflict
             ),
             "model": config.LLM_MODEL,
             "sources": [],
