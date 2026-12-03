@@ -1,0 +1,5 @@
+﻿id,nom,famille_avant,famille_apres,sucrosite,prix_indicatif_eur_kg,volume_minimum_kg,cout_minimum_indicatif_eur_apres,retenu_filtre_sucrosite_ge_4
+A001,Vanille douce,Gourmand,Gourmand,5,25,5,125,True
+A020,Gingembre,Ã‰picé,Épicé,1,21,5,105,False
+A021,Cannelle,Ã‰picé,Épicé,3,20,5,100,False
+A022,Cardamome,Ã‰picé,Épicé,1,29,5,145,False

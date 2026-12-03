@@ -158,6 +158,16 @@ Exemple :
 `famille` et `application`. `GET /health` indique la configuration et l'état
 de l'index ChromaDB.
 
+Pour discuter dans une invite de commandes Windows, lancez d'abord l'API dans
+un terminal, puis ouvrez un second terminal à la racine du projet et exécutez :
+
+```cmd
+.venv\Scripts\python.exe chat_cli.py
+```
+
+Le client conserve les 24 derniers messages de la conversation et utilise
+`/quit` pour terminer.
+
 Toutes les données de démonstration marquées `is_synthetic=true` sont
 fictives. Elles ne constituent ni des références commerciales vérifiées ni
 des recommandations de formulation industrielle.
